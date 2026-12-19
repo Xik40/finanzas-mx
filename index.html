@@ -128,36 +128,6 @@
       filter: invert(1);
       opacity: 0.7;
     }
-    .ios-switch {
-      position: relative;
-      width: 46px;
-      height: 28px;
-      appearance: none;
-      -webkit-appearance: none;
-      background: #3A3A3C;
-      border-radius: 999px;
-      transition: background 0.2s ease;
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-    .ios-switch:checked {
-      background: #0A84FF;
-    }
-    .ios-switch::after {
-      content: '';
-      position: absolute;
-      top: 2px;
-      left: 2px;
-      width: 24px;
-      height: 24px;
-      background: #FFFFFF;
-      border-radius: 50%;
-      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
-      transition: transform 0.2s ease;
-    }
-    .ios-switch:checked::after {
-      transform: translateX(18px);
-    }
   </style>
 </head>
 <body class="bg-oled text-white min-h-screen">
@@ -244,15 +214,7 @@
 
         <div id="field-account" class="space-y-1.5">
           <label for="tx-account" id="label-account" class="block text-xs text-iosGray font-medium pl-1">Cuenta</label>
-          <select id="tx-account" onchange="onModalAccountChange()" class="w-full bg-surface text-white rounded-xl px-3.5 py-3 border border-white/10 focus:outline-none focus:border-iosBlue"></select>
-        </div>
-
-        <div id="field-msi" class="hidden bg-surface rounded-xl px-3.5 py-3 border border-white/10 flex items-center justify-between gap-3">
-          <div>
-            <p class="text-sm font-medium text-white">Compra a MSI o diferida</p>
-            <p class="text-[11px] text-iosGray">No acumula Puntos BBVA (0 pts)</p>
-          </div>
-          <input id="tx-msi" type="checkbox" class="ios-switch" />
+          <select id="tx-account" onchange="updateQuickFills()" class="w-full bg-surface text-white rounded-xl px-3.5 py-3 border border-white/10 focus:outline-none focus:border-iosBlue"></select>
         </div>
 
         <div id="field-target" class="space-y-1.5 hidden">
@@ -301,22 +263,8 @@
 
   <script>
     const STORAGE_KEY = 'finanzas_mx_ios_pwa_v1';
-    const SETTINGS_KEY = 'finanzas_mx_card_settings_v1';
 
-    const DEFAULT_CARD_SETTINGS = {
-      tdc_nu: {
-        limit: 500,
-        cutOffDay: 6,
-        graceDays: 10
-      },
-      tdc_start_bbva: {
-        limit: 3200,
-        cutOffDay: 16,
-        graceDays: 20
-      }
-    };
-
-    const BASE_ACCOUNTS = {
+    const ACCOUNTS = {
       cash: {
         id: 'cash',
         name: 'Efectivo (Cartera)',
@@ -338,6 +286,9 @@
         name: 'Tarjeta de Crédito Nu',
         shortName: 'TDC Nu',
         kind: 'credit',
+        limit: 500,
+        cutOffDay: 6,
+        graceDays: 10,
         pointsRate: 0,
         accent: '#820AD1',
         badge: 'bg-nu/25 text-purple-300'
@@ -347,6 +298,9 @@
         name: 'TDC Start BBVA',
         shortName: 'Start BBVA',
         kind: 'credit',
+        limit: 3200,
+        cutOffDay: 16,
+        graceDays: 20,
         pointsRate: 0.09,
         accent: '#004481',
         badge: 'bg-bbva/40 text-sky-300'
@@ -371,7 +325,6 @@
       'Otros'
     ];
 
-    let cardSettings = cloneDefaults();
     let transactions = [];
     let activeTab = 'inicio';
     let modalType = 'expense';
@@ -380,22 +333,6 @@
     let filterCategory = 'all';
     let confirmCallback = null;
     let toastTimer = null;
-
-    function cloneDefaults() {
-      return {
-        tdc_nu: { ...DEFAULT_CARD_SETTINGS.tdc_nu },
-        tdc_start_bbva: { ...DEFAULT_CARD_SETTINGS.tdc_start_bbva }
-      };
-    }
-
-    function getAccount(id) {
-      const base = BASE_ACCOUNTS[id];
-      if (!base) return null;
-      if (base.kind === 'credit' && cardSettings[id]) {
-        return { ...base, ...cardSettings[id] };
-      }
-      return base;
-    }
 
     function generateAppleTouchIcon() {
       try {
@@ -466,12 +403,6 @@
       return new Date(now.getFullYear(), now.getMonth(), now.getDate());
     }
 
-    function makeSafeDate(year, month, day) {
-      const normalized = new Date(year, month, 1);
-      const lastDayOfMonth = new Date(normalized.getFullYear(), normalized.getMonth() + 1, 0).getDate();
-      return new Date(normalized.getFullYear(), normalized.getMonth(), Math.min(day, lastDayOfMonth));
-    }
-
     function toDateStr(date) {
       const y = date.getFullYear();
       const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -487,17 +418,6 @@
 
     function addDays(date, days) {
       return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
-    }
-
-    function adjustForWeekend(date) {
-      const dow = date.getDay();
-      if (dow === 6) {
-        return { date: addDays(date, 2), shifted: true, nominalDate: date };
-      }
-      if (dow === 0) {
-        return { date: addDays(date, 1), shifted: true, nominalDate: date };
-      }
-      return { date, shifted: false, nominalDate: date };
     }
 
     function diffDays(futureDate, baseDate) {
@@ -543,44 +463,25 @@
     }
 
     function getCycleBounds(cutOffDay, graceDays, today) {
-      const thisMonthCutOff = makeSafeDate(today.getFullYear(), today.getMonth(), cutOffDay);
+      const day = today.getDate();
       let lastCutOff;
       let nextCutOff;
-      if (today > thisMonthCutOff) {
-        lastCutOff = thisMonthCutOff;
-        nextCutOff = makeSafeDate(today.getFullYear(), today.getMonth() + 1, cutOffDay);
+      if (day > cutOffDay) {
+        lastCutOff = new Date(today.getFullYear(), today.getMonth(), cutOffDay);
+        nextCutOff = new Date(today.getFullYear(), today.getMonth() + 1, cutOffDay);
       } else {
-        lastCutOff = makeSafeDate(today.getFullYear(), today.getMonth() - 1, cutOffDay);
-        nextCutOff = thisMonthCutOff;
+        lastCutOff = new Date(today.getFullYear(), today.getMonth() - 1, cutOffDay);
+        nextCutOff = new Date(today.getFullYear(), today.getMonth(), cutOffDay);
       }
-      const lastDueAdj = adjustForWeekend(addDays(lastCutOff, graceDays));
-      const nextDueAdj = adjustForWeekend(addDays(nextCutOff, graceDays));
-      return {
-        lastCutOff,
-        nextCutOff,
-        lastDueDate: lastDueAdj.date,
-        lastDueShifted: lastDueAdj.shifted,
-        lastDueNominal: lastDueAdj.nominalDate,
-        nextDueDate: nextDueAdj.date,
-        nextDueShifted: nextDueAdj.shifted,
-        nextDueNominal: nextDueAdj.nominalDate
-      };
-    }
-
-    function getCycleKey(date, cutOffDay) {
-      const cutInSameMonth = makeSafeDate(date.getFullYear(), date.getMonth(), cutOffDay);
-      const cycleCut = date <= cutInSameMonth
-        ? cutInSameMonth
-        : makeSafeDate(date.getFullYear(), date.getMonth() + 1, cutOffDay);
-      return `${cycleCut.getFullYear()}-${String(cycleCut.getMonth() + 1).padStart(2, '0')}`;
+      const lastDueDate = addDays(lastCutOff, graceDays);
+      const nextDueDate = addDays(nextCutOff, graceDays);
+      return { lastCutOff, nextCutOff, lastDueDate, nextDueDate };
     }
 
     function buildMockData() {
       const today = getTodayDate();
-      const nuCfg = getAccount('tdc_nu');
-      const bbvaCfg = getAccount('tdc_start_bbva');
-      const nuBounds = getCycleBounds(nuCfg.cutOffDay, nuCfg.graceDays, today);
-      const bbvaBounds = getCycleBounds(bbvaCfg.cutOffDay, bbvaCfg.graceDays, today);
+      const nuBounds = getCycleBounds(ACCOUNTS.tdc_nu.cutOffDay, ACCOUNTS.tdc_nu.graceDays, today);
+      const bbvaBounds = getCycleBounds(ACCOUNTS.tdc_start_bbva.cutOffDay, ACCOUNTS.tdc_start_bbva.graceDays, today);
 
       const clampToToday = (d) => (d > today ? today : d);
       const nuPayDate = clampToToday(addDays(nuBounds.lastCutOff, 3));
@@ -596,8 +497,7 @@
           targetAccountId: null,
           category: 'Ingreso',
           date: toDateStr(addDays(today, -12)),
-          note: 'Saldo inicial / Depósito',
-          isMsi: false
+          note: 'Saldo inicial / Depósito'
         },
         {
           id: 'demo_2',
@@ -607,8 +507,7 @@
           targetAccountId: null,
           category: 'Ingreso',
           date: toDateStr(addDays(today, -10)),
-          note: 'Efectivo en cartera',
-          isMsi: false
+          note: 'Efectivo en cartera'
         },
         {
           id: 'demo_3',
@@ -618,8 +517,7 @@
           targetAccountId: null,
           category: 'Transporte',
           date: toDateStr(addDays(nuBounds.lastCutOff, -2)),
-          note: 'Uber y traslados',
-          isMsi: false
+          note: 'Uber y traslados'
         },
         {
           id: 'demo_4',
@@ -629,8 +527,7 @@
           targetAccountId: 'tdc_nu',
           category: 'Pago TDC',
           date: toDateStr(nuPayDate),
-          note: 'Pago saldo al corte Nu',
-          isMsi: false
+          note: 'Pago saldo al corte Nu'
         },
         {
           id: 'demo_5',
@@ -640,8 +537,7 @@
           targetAccountId: null,
           category: 'Comida',
           date: toDateStr(nuPostDate),
-          note: 'Comida cafetería',
-          isMsi: false
+          note: 'Comida cafetería'
         },
         {
           id: 'demo_6',
@@ -651,8 +547,7 @@
           targetAccountId: null,
           category: 'Comida',
           date: toDateStr(addDays(bbvaBounds.lastCutOff, -4)),
-          note: 'Despensa semanal',
-          isMsi: false
+          note: 'Despensa semanal'
         },
         {
           id: 'demo_7',
@@ -662,8 +557,7 @@
           targetAccountId: null,
           category: 'Gym',
           date: toDateStr(addDays(bbvaBounds.lastCutOff, -1)),
-          note: 'Mensualidad Gym',
-          isMsi: false
+          note: 'Mensualidad Gym'
         },
         {
           id: 'demo_8',
@@ -673,8 +567,7 @@
           targetAccountId: null,
           category: 'Suscripciones',
           date: toDateStr(bbvaPostDate),
-          note: 'Spotify + iCloud+',
-          isMsi: false
+          note: 'Spotify + iCloud+'
         },
         {
           id: 'demo_9',
@@ -684,47 +577,12 @@
           targetAccountId: null,
           category: 'Universidad',
           date: toDateStr(today),
-          note: 'Impresiones y café',
-          isMsi: false
+          note: 'Impresiones y café'
         }
       ];
     }
 
-    function sanitizeSettings(raw) {
-      const clean = cloneDefaults();
-      if (!raw || typeof raw !== 'object') return clean;
-      ['tdc_nu', 'tdc_start_bbva'].forEach((id) => {
-        if (raw[id] && typeof raw[id] === 'object') {
-          const lim = Number(raw[id].limit);
-          const cut = parseInt(raw[id].cutOffDay, 10);
-          const grace = parseInt(raw[id].graceDays, 10);
-          if (!isNaN(lim) && lim > 0) clean[id].limit = Number(lim.toFixed(2));
-          if (!isNaN(cut) && cut >= 1 && cut <= 31) clean[id].cutOffDay = cut;
-          if (!isNaN(grace) && grace >= 1 && grace <= 45) clean[id].graceDays = grace;
-        }
-      });
-      return clean;
-    }
-
-    function loadSettings() {
-      try {
-        const raw = localStorage.getItem(SETTINGS_KEY);
-        if (raw) {
-          cardSettings = sanitizeSettings(JSON.parse(raw));
-        } else {
-          cardSettings = cloneDefaults();
-        }
-      } catch (_) {
-        cardSettings = cloneDefaults();
-      }
-    }
-
-    function persistSettings() {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(cardSettings));
-    }
-
     function loadData() {
-      loadSettings();
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw === null) {
         transactions = buildMockData();
@@ -755,17 +613,14 @@
 
       const creditData = {};
       ['tdc_nu', 'tdc_start_bbva'].forEach((id) => {
-        const cfg = getAccount(id);
+        const cfg = ACCOUNTS[id];
         const bounds = getCycleBounds(cfg.cutOffDay, cfg.graceDays, today);
-        const currentCycleKey = getCycleKey(bounds.nextCutOff, cfg.cutOffDay);
         creditData[id] = {
           ...cfg,
           ...bounds,
-          currentCycleKey,
           totalExpenses: 0,
           totalPayments: 0,
           postCutOffExpenses: 0,
-          eligibleSpendByCycle: {},
           debt: 0,
           available: cfg.limit,
           utilizationPct: 0,
@@ -773,14 +628,9 @@
           postCutOffBalance: 0,
           daysToCutOff: diffDays(bounds.nextCutOff, today),
           activeDueDate: bounds.lastDueDate,
-          activeDueShifted: bounds.lastDueShifted,
           daysToDue: 0,
           isOverdue: false,
-          pointsCapPerCycle: cfg.pointsRate > 0 ? Math.round(cfg.limit * cfg.pointsRate) : 0,
-          currentCyclePoints: 0,
-          points: 0,
-          pointsValueMin: 0,
-          pointsValueMax: 0
+          points: 0
         };
       });
 
@@ -805,10 +655,6 @@
             card.totalExpenses += amt;
             if (txDate > card.lastCutOff) {
               card.postCutOffExpenses += amt;
-            }
-            if (card.pointsRate > 0 && !tx.isMsi) {
-              const cKey = getCycleKey(txDate, card.cutOffDay);
-              card.eligibleSpendByCycle[cKey] = (card.eligibleSpendByCycle[cKey] || 0) + amt;
             }
           }
           if (isCurrentMonth) monthlyExpense += amt;
@@ -840,41 +686,25 @@
 
         if (today <= card.lastDueDate) {
           card.activeDueDate = card.lastDueDate;
-          card.activeDueShifted = card.lastDueShifted;
           card.daysToDue = diffDays(card.lastDueDate, today);
           card.isOverdue = false;
         } else if (card.statementBalance > 0) {
           card.activeDueDate = card.lastDueDate;
-          card.activeDueShifted = card.lastDueShifted;
           card.daysToDue = diffDays(card.lastDueDate, today);
           card.isOverdue = true;
         } else {
           card.activeDueDate = card.nextDueDate;
-          card.activeDueShifted = card.nextDueShifted;
           card.daysToDue = diffDays(card.nextDueDate, today);
           card.isOverdue = false;
         }
 
-        if (card.pointsRate > 0) {
-          let totalPts = 0;
-          Object.entries(card.eligibleSpendByCycle).forEach(([cycleKey, spend]) => {
-            const rawPts = Math.round(spend * card.pointsRate);
-            const cappedPts = Math.min(card.pointsCapPerCycle, rawPts);
-            totalPts += cappedPts;
-            if (cycleKey === card.currentCycleKey) {
-              card.currentCyclePoints = cappedPts;
-            }
-          });
-          card.points = totalPts;
-          card.pointsValueMin = Number((totalPts * 0.07).toFixed(2));
-          card.pointsValueMax = Number((totalPts * 0.10).toFixed(2));
-        }
+        card.points = card.pointsRate > 0 ? Math.round(card.totalExpenses * card.pointsRate) : 0;
       });
 
       const availableMoney = Number((balances.cash + balances.debit_bbva).toFixed(2));
       const totalDebt = Number((creditData.tdc_nu.debt + creditData.tdc_start_bbva.debt).toFixed(2));
       const netWorth = Number((availableMoney - totalDebt).toFixed(2));
-      const bbvaCard = creditData.tdc_start_bbva;
+      const bbvaPoints = creditData.tdc_start_bbva.points;
 
       return {
         balances,
@@ -882,52 +712,39 @@
         availableMoney,
         totalDebt,
         netWorth,
-        bbvaPoints: bbvaCard.points,
-        bbvaCyclePoints: bbvaCard.currentCyclePoints,
-        bbvaPointsCap: bbvaCard.pointsCapPerCycle,
-        bbvaPointsValueMin: bbvaCard.pointsValueMin,
-        bbvaPointsValueMax: bbvaCard.pointsValueMax,
+        bbvaPoints,
         monthlyIncome,
         monthlyExpense
       };
     }
 
-    function getSmartCardRecommendation(stats) {
+    function getSmartCardRecommendation() {
       const today = getTodayDate();
-      const nu = stats.creditData.tdc_nu;
-      const bbva = stats.creditData.tdc_start_bbva;
+      const day = today.getDate();
 
-      const nuFinancingDays = diffDays(nu.nextDueDate, today);
-      const bbvaFinancingDays = diffDays(bbva.nextDueDate, today);
-
-      const useNu = nuFinancingDays > bbvaFinancingDays;
-      if (useNu) {
-        const rangeBadge = `Días ${nu.cutOffDay + 1} al ${bbva.cutOffDay}`;
-        const shiftedNote = nu.nextDueShifted ? ' (recorrido por fin de semana)' : '';
+      if (day >= 7 && day <= 16) {
+        const bounds = getCycleBounds(ACCOUNTS.tdc_nu.cutOffDay, ACCOUNTS.tdc_nu.graceDays, today);
+        const financingDays = diffDays(bounds.nextDueDate, today);
         return {
           cardId: 'tdc_nu',
           title: 'Usa tu Tarjeta Nu hoy',
-          badge: nu.cutOffDay < bbva.cutOffDay ? rangeBadge : `Mejor plazo hoy`,
+          badge: 'Días 7 al 16',
           accentBg: 'from-[#820AD1]/30 via-[#1C1C1E] to-[#1C1C1E]',
           border: 'border-[#820AD1]/50',
           dotColor: 'bg-[#820AD1]',
-          reason: `Tiene más días de financiamiento hoy: ${nuFinancingDays} días sin intereses (hasta el ${formatShortDate(nu.nextDueDate)}${shiftedNote}).`
+          reason: `Acaba de pasar su corte (día 6). Tienes ${financingDays} días para pagar sin intereses (hasta el ${formatShortDate(bounds.nextDueDate)}).`
         };
       } else {
-        const rangeBadge = `Días ${bbva.cutOffDay + 1} al ${nu.cutOffDay}`;
-        const shiftedNote = bbva.nextDueShifted ? ' (recorrido por fin de semana)' : '';
-        const capReached = bbva.currentCyclePoints >= bbva.pointsCapPerCycle && bbva.pointsCapPerCycle > 0;
-        const pointsText = capReached
-          ? `Ya alcanzaste el tope de ${bbva.pointsCapPerCycle} pts en este ciclo.`
-          : `Acumulas 9% en Puntos BBVA en compras de contado (${bbva.currentCyclePoints}/${bbva.pointsCapPerCycle} pts este ciclo).`;
+        const bounds = getCycleBounds(ACCOUNTS.tdc_start_bbva.cutOffDay, ACCOUNTS.tdc_start_bbva.graceDays, today);
+        const financingDays = diffDays(bounds.nextDueDate, today);
         return {
           cardId: 'tdc_start_bbva',
           title: 'Usa tu Start BBVA hoy',
-          badge: nu.cutOffDay < bbva.cutOffDay ? rangeBadge : `Mejor plazo + 9%`,
+          badge: 'Días 17 al 6',
           accentBg: 'from-[#004481]/45 via-[#1C1C1E] to-[#1C1C1E]',
           border: 'border-[#1973B8]/50',
           dotColor: 'bg-[#1973B8]',
-          reason: `${bbvaFinancingDays} días para pagar sin intereses (hasta el ${formatShortDate(bbva.nextDueDate)}${shiftedNote}). ${pointsText}`
+          reason: `Máximo plazo sin intereses (${financingDays} días, hasta el ${formatShortDate(bounds.nextDueDate)}) + acumulas 9% en Puntos BBVA.`
         };
       }
     }
@@ -945,7 +762,7 @@
     }
 
     function renderInicio(stats) {
-      const rec = getSmartCardRecommendation(stats);
+      const rec = getSmartCardRecommendation();
       const sorted = [...transactions].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
       const recent = sorted.slice(0, 5);
 
@@ -968,7 +785,6 @@
             <div>
               <p class="text-[11px] text-iosGray mb-0.5">Puntos BBVA</p>
               <p class="text-sm font-bold text-sky-400 tabular">${stats.bbvaPoints.toLocaleString('es-MX')} pts</p>
-              <p class="text-[10px] text-iosGray tabular">≈ ${formatMXN(stats.bbvaPointsValueMin)}–${formatMXN(stats.bbvaPointsValueMax)}</p>
             </div>
           </div>
         </div>
@@ -1026,9 +842,7 @@
                 <div class="flex items-center justify-between text-[11px]">
                   <span class="text-iosGray">Al corte: <strong class="text-white tabular">${formatMXN(c.statementBalance)}</strong></span>
                   <span class="${c.isOverdue ? 'text-iosRed font-semibold' : 'text-iosGray'}">
-                    ${c.isOverdue
-                      ? `Venció hace ${Math.abs(c.daysToDue)}d`
-                      : `Pago en ${c.daysToDue}d (${formatShortDate(c.activeDueDate)}${c.activeDueShifted ? '*' : ''})`}
+                    ${c.isOverdue ? `Venció hace ${Math.abs(c.daysToDue)}d` : `Pago en ${c.daysToDue}d (${formatShortDate(c.activeDueDate)})`}
                   </span>
                 </div>
               </div>
@@ -1059,22 +873,6 @@
         const headerBg = isNu
           ? 'from-[#820AD1]/35 via-[#1C1C1E] to-[#1C1C1E] border-[#820AD1]/40'
           : 'from-[#004481]/50 via-[#1C1C1E] to-[#1C1C1E] border-[#1973B8]/40';
-
-        const pointsBlock = c.pointsRate > 0 ? `
-          <div class="bg-black/40 rounded-xl p-3 border border-sky-500/20 space-y-1.5">
-            <div class="flex items-center justify-between text-xs">
-              <span class="text-sky-300 font-semibold">Puntos BBVA (9% contado)</span>
-              <span class="font-bold text-white tabular">${c.currentCyclePoints} / ${c.pointsCapPerCycle} pts ciclo</span>
-            </div>
-            <div class="w-full h-1.5 bg-elevated rounded-full overflow-hidden">
-              <div class="h-full bg-sky-400 rounded-full transition-all duration-300" style="width:${c.pointsCapPerCycle > 0 ? Math.min(100, (c.currentCyclePoints / c.pointsCapPerCycle) * 100) : 0}%"></div>
-            </div>
-            <div class="flex items-center justify-between text-[11px] text-iosGray">
-              <span>Acumulado total: <strong class="text-white tabular">${c.points.toLocaleString('es-MX')} pts</strong></span>
-              <span class="tabular">≈ ${formatMXN(c.pointsValueMin)}–${formatMXN(c.pointsValueMax)}</span>
-            </div>
-          </div>
-        ` : '';
 
         return `
           <div class="rounded-[24px] p-5 bg-gradient-to-br ${headerBg} border space-y-4">
@@ -1137,11 +935,9 @@
               </div>
             </div>
 
-            ${pointsBlock}
-
             <div class="flex items-center justify-between text-[11px] text-iosGray px-1">
-              <span>Corte día ${c.cutOffDay} · Límite ${formatShortDate(c.activeDueDate)}${c.activeDueShifted ? ' (recorrido)' : ''}</span>
-              <span>+${c.graceDays}d naturales</span>
+              <span>Corte día ${c.cutOffDay} · Límite ${formatShortDate(c.activeDueDate)}</span>
+              ${c.pointsRate > 0 ? `<span class="text-sky-400 font-semibold">9% · ~${c.points.toLocaleString('es-MX')} Puntos BBVA</span>` : '<span>Sin anualidad</span>'}
             </div>
           </div>
         `;
@@ -1179,18 +975,15 @@
         </div>
 
         <div class="space-y-3 pt-2">
-          <div class="flex items-center justify-between px-1">
-            <h2 class="text-xs font-semibold uppercase tracking-wider text-iosGray">Tarjetas de Crédito</h2>
-            <button onclick="switchTab('ajustes')" class="text-xs font-medium text-iosBlue">Editar fechas/límites</button>
-          </div>
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-iosGray px-1">Tarjetas de Crédito</h2>
           ${cardsHtml}
         </div>
       `;
     }
 
     function renderTxRow(tx, showActions = true) {
-      const acc = getAccount(tx.accountId);
-      const targetAcc = tx.targetAccountId ? getAccount(tx.targetAccountId) : null;
+      const acc = ACCOUNTS[tx.accountId];
+      const targetAcc = tx.targetAccountId ? ACCOUNTS[tx.targetAccountId] : null;
       let amountClass = 'text-iosRed';
       let amountPrefix = '-';
       let subtitle = `${acc ? acc.shortName : ''} · ${tx.category}`;
@@ -1211,9 +1004,6 @@
       }
 
       const title = tx.note && tx.note.trim() ? escapeHtml(tx.note) : escapeHtml(tx.category || 'Movimiento');
-      const msiBadge = tx.isMsi && tx.type === 'expense'
-        ? `<span class="inline-block ml-1.5 px-1.5 py-0.5 text-[9px] font-semibold rounded bg-elevated text-iosGray align-middle">MSI · 0 pts</span>`
-        : '';
 
       return `
         <div class="py-3 flex items-center justify-between gap-3">
@@ -1222,7 +1012,7 @@
               ${iconSvg}
             </div>
             <div class="min-w-0">
-              <p class="text-sm font-semibold text-white truncate">${title}${msiBadge}</p>
+              <p class="text-sm font-semibold text-white truncate">${title}</p>
               <p class="text-[11px] text-iosGray truncate">${escapeHtml(subtitle)}</p>
             </div>
           </div>
@@ -1327,75 +1117,12 @@
     }
 
     function renderAjustes() {
-      const nu = cardSettings.tdc_nu;
-      const bbva = cardSettings.tdc_start_bbva;
-      const bbvaCap = Math.round(bbva.limit * 0.09);
-
       const container = document.getElementById('view-ajustes');
       container.innerHTML = `
-        <form onsubmit="saveCardSettings(event)" class="ios-card rounded-[22px] p-4 space-y-4">
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <h3 class="text-sm font-bold">Configuración de tarjetas</h3>
-              <p class="text-xs text-iosGray mt-0.5">Ajusta límites, corte o plazo de pago cuando cambien en tu banco.</p>
-            </div>
-            <button type="button" onclick="resetCardSettings()" class="text-[11px] font-medium text-iosBlue shrink-0">Por defecto</button>
-          </div>
-
-          <div class="bg-black/40 rounded-2xl p-3.5 border border-[#820AD1]/30 space-y-3">
-            <div class="flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-full bg-nu"></span>
-              <span class="text-xs font-bold">Tarjeta de Crédito Nu</span>
-            </div>
-            <div class="grid grid-cols-3 gap-2">
-              <div>
-                <label for="cfg-nu-limit" class="block text-[10px] text-iosGray mb-1">Límite ($)</label>
-                <input id="cfg-nu-limit" type="number" step="0.01" min="1" inputmode="decimal" value="${nu.limit}" required class="w-full bg-elevated text-white rounded-xl px-2.5 py-2 border border-white/10 tabular focus:outline-none focus:border-iosBlue" />
-              </div>
-              <div>
-                <label for="cfg-nu-cutoff" class="block text-[10px] text-iosGray mb-1">Día corte</label>
-                <input id="cfg-nu-cutoff" type="number" min="1" max="31" inputmode="numeric" value="${nu.cutOffDay}" required class="w-full bg-elevated text-white rounded-xl px-2.5 py-2 border border-white/10 tabular focus:outline-none focus:border-iosBlue" />
-              </div>
-              <div>
-                <label for="cfg-nu-grace" class="block text-[10px] text-iosGray mb-1">Días pago</label>
-                <input id="cfg-nu-grace" type="number" min="1" max="45" inputmode="numeric" value="${nu.graceDays}" required class="w-full bg-elevated text-white rounded-xl px-2.5 py-2 border border-white/10 tabular focus:outline-none focus:border-iosBlue" />
-              </div>
-            </div>
-          </div>
-
-          <div class="bg-black/40 rounded-2xl p-3.5 border border-[#1973B8]/30 space-y-3">
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <span class="w-2.5 h-2.5 rounded-full bg-bbvaLight"></span>
-                <span class="text-xs font-bold">TDC Start BBVA</span>
-              </div>
-              <span class="text-[10px] text-sky-400">Tope 9%: ${bbvaCap} pts/ciclo</span>
-            </div>
-            <div class="grid grid-cols-3 gap-2">
-              <div>
-                <label for="cfg-bbva-limit" class="block text-[10px] text-iosGray mb-1">Límite ($)</label>
-                <input id="cfg-bbva-limit" type="number" step="0.01" min="1" inputmode="decimal" value="${bbva.limit}" required class="w-full bg-elevated text-white rounded-xl px-2.5 py-2 border border-white/10 tabular focus:outline-none focus:border-iosBlue" />
-              </div>
-              <div>
-                <label for="cfg-bbva-cutoff" class="block text-[10px] text-iosGray mb-1">Día corte</label>
-                <input id="cfg-bbva-cutoff" type="number" min="1" max="31" inputmode="numeric" value="${bbva.cutOffDay}" required class="w-full bg-elevated text-white rounded-xl px-2.5 py-2 border border-white/10 tabular focus:outline-none focus:border-iosBlue" />
-              </div>
-              <div>
-                <label for="cfg-bbva-grace" class="block text-[10px] text-iosGray mb-1">Días pago</label>
-                <input id="cfg-bbva-grace" type="number" min="1" max="45" inputmode="numeric" value="${bbva.graceDays}" required class="w-full bg-elevated text-white rounded-xl px-2.5 py-2 border border-white/10 tabular focus:outline-none focus:border-iosBlue" />
-              </div>
-            </div>
-          </div>
-
-          <button type="submit" class="w-full py-3 rounded-xl bg-iosBlue text-white text-sm font-semibold active:scale-[0.98] transition">
-            Guardar configuración de tarjetas
-          </button>
-        </form>
-
         <div class="ios-card rounded-[22px] overflow-hidden divide-y divide-white/10">
           <div class="p-4">
             <h3 class="text-sm font-bold mb-0.5">Respaldo de datos (JSON)</h3>
-            <p class="text-xs text-iosGray">Todos tus registros viven 100% en este dispositivo (localStorage). Incluye movimientos y configuración de tarjetas.</p>
+            <p class="text-xs text-iosGray">Todos tus registros viven 100% en este iPhone (localStorage). Exporta un respaldo periódicamente.</p>
           </div>
           <button onclick="exportBackup()" class="w-full px-4 py-3.5 flex items-center justify-between active:bg-white/5 transition text-left">
             <div class="flex items-center gap-3">
@@ -1441,31 +1168,403 @@
         </div>
 
         <div class="ios-card rounded-[22px] p-4 space-y-2 text-xs text-iosGray">
-          <p class="font-semibold text-white">Reglas activas</p>
-          <p>• <strong>Fines de semana:</strong> Si la fecha límite cae en sábado o domingo, se recorre al lunes hábil.</p>
-          <p>• <strong>Puntos BBVA:</strong> 9% en compras de contado con tope de ${bbvaCap} pts por ciclo (${formatMXN(0.07)}–${formatMXN(0.10)} por punto; MSI no acumula).</p>
+          <p class="font-semibold text-white">Reglas configuradas</p>
+          <p>• <strong>TDC Nu:</strong> Límite $500 MXN · Corte día 6 · Pago día 16 (+10 días).</p>
+          <p>• <strong>Start BBVA:</strong> Límite $3,200 MXN · Corte día 16 · Pago +20 días · 9% Puntos BBVA.</p>
           <p>• <strong>Pagos de TDC:</strong> Transferencia interna sin doble conteo de gasto.</p>
           <p class="pt-1 text-[11px] text-iosGray/70">Registros guardados actualmente: ${transactions.length}</p>
         </div>
       `;
     }
 
-    function saveCardSettings(e) {
-      e.preventDefault();
-      const next = {
-        tdc_nu: {
-          limit: parseFloat(document.getElementById('cfg-nu-limit').value),
-          cutOffDay: parseInt(document.getElementById('cfg-nu-cutoff').value, 10),
-          graceDays: parseInt(document.getElementById('cfg-nu-grace').value, 10)
-        },
-        tdc_start_bbva: {
-          limit: parseFloat(document.getElementById('cfg-bbva-limit').value),
-          cutOffDay: parseInt(document.getElementById('cfg-bbva-cutoff').value, 10),
-          graceDays: parseInt(document.getElementById('cfg-bbva-grace').value, 10)
+    function renderAll() {
+      const today = getTodayDate();
+      document.getElementById('header-date').textContent = today.toLocaleDateString('es-MX', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long'
+      });
+
+      const stats = computeFinancials();
+      renderInicio(stats);
+      renderCuentas(stats);
+      renderHistorial();
+      renderAjustes();
+    }
+
+    function switchTab(tab) {
+      activeTab = tab;
+      const titles = {
+        inicio: 'Inicio',
+        cuentas: 'Cuentas',
+        historial: 'Historial',
+        ajustes: 'Ajustes'
+      };
+      document.getElementById('header-title').textContent = titles[tab];
+
+      ['inicio', 'cuentas', 'historial', 'ajustes'].forEach((t) => {
+        const el = document.getElementById(`view-${t}`);
+        if (t === tab) el.classList.remove('hidden');
+        else el.classList.add('hidden');
+      });
+
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        if (btn.dataset.tab === tab) {
+          btn.classList.remove('text-iosGray');
+          btn.classList.add('text-iosBlue');
+        } else {
+          btn.classList.remove('text-iosBlue');
+          btn.classList.add('text-iosGray');
         }
+      });
+
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+
+    function setFilterAccount(val) {
+      filterAccount = val;
+      renderHistorial();
+    }
+
+    function setFilterCategory(val) {
+      filterCategory = val;
+      renderHistorial();
+    }
+
+    function openModal(type = 'expense', presetTarget = null, txToEdit = null) {
+      const modal = document.getElementById('tx-modal');
+      const idInput = document.getElementById('tx-id');
+      const amountInput = document.getElementById('tx-amount');
+      const dateInput = document.getElementById('tx-date');
+      const noteInput = document.getElementById('tx-note');
+      const title = document.getElementById('modal-title');
+
+      if (txToEdit) {
+        title.textContent = 'Editar movimiento';
+        idInput.value = txToEdit.id;
+        setModalType(txToEdit.type, txToEdit.category);
+        amountInput.value = String(txToEdit.amount);
+        dateInput.value = txToEdit.date;
+        noteInput.value = txToEdit.note || '';
+        document.getElementById('tx-account').value = txToEdit.accountId;
+        if (txToEdit.type === 'payment' && txToEdit.targetAccountId) {
+          document.getElementById('tx-target').value = txToEdit.targetAccountId;
+        }
+      } else {
+        title.textContent = type === 'payment' ? 'Pagar tarjeta de crédito' : 'Nuevo movimiento';
+        idInput.value = '';
+        setModalType(type);
+        amountInput.value = '';
+        dateInput.value = toDateStr(getTodayDate());
+        noteInput.value = '';
+        if (type === 'payment' && presetTarget) {
+          document.getElementById('tx-target').value = presetTarget;
+        }
+      }
+
+      updateQuickFills();
+      modal.classList.remove('sheet-hidden');
+      if (!txToEdit) {
+        setTimeout(() => amountInput.focus(), 260);
+      }
+    }
+
+    function closeModal() {
+      document.getElementById('tx-modal').classList.add('sheet-hidden');
+      document.getElementById('tx-amount').blur();
+    }
+
+    function setModalType(type, keepCategory = null) {
+      modalType = type;
+
+      const styles = {
+        expense: { btn: 'bg-iosRed text-white shadow', submit: 'bg-iosRed', submitText: 'Registrar gasto' },
+        income: { btn: 'bg-iosGreen text-black shadow', submit: 'bg-iosGreen text-black', submitText: 'Registrar ingreso' },
+        payment: { btn: 'bg-iosBlue text-white shadow', submit: 'bg-iosBlue', submitText: 'Registrar pago de tarjeta' }
       };
 
-      const isValid = ['tdc_nu', 'tdc_start_bbva'].every((id) => {
-        const c = next[id];
-        return !isNaN(c.limit) && c.limit > 0 &&
-          !isNaN(c.cutOffDay) && c.cutOffDay >= 1 && c.
+      ['expense', 'income', 'payment'].forEach((t) => {
+        const el = document.getElementById(`seg-${t}`);
+        el.className = `py-2 rounded-lg text-xs font-semibold transition ${t === type ? styles[t].btn : 'text-iosGray'}`;
+      });
+
+      const submitBtn = document.getElementById('tx-submit-btn');
+      submitBtn.className = `w-full py-3.5 rounded-2xl font-semibold text-base active:scale-[0.98] transition shadow-lg ${styles[type].submit}`;
+      submitBtn.textContent = document.getElementById('tx-id').value ? 'Guardar cambios' : styles[type].submitText;
+
+      const accSelect = document.getElementById('tx-account');
+      const targetField = document.getElementById('field-target');
+      const targetSelect = document.getElementById('tx-target');
+      const catField = document.getElementById('field-category');
+      const accLabel = document.getElementById('label-account');
+      const quickFills = document.getElementById('payment-quick-fills');
+
+      if (type === 'expense') {
+        accLabel.textContent = 'Pagar con';
+        accSelect.innerHTML = `
+          <option value="tdc_start_bbva">TDC Start BBVA (9% Puntos)</option>
+          <option value="tdc_nu">Tarjeta de Crédito Nu</option>
+          <option value="debit_bbva">Débito BBVA Libretón</option>
+          <option value="cash">Efectivo (Cartera)</option>
+        `;
+        targetField.classList.add('hidden');
+        catField.classList.remove('hidden');
+        quickFills.classList.add('hidden');
+        selectedCategory = keepCategory || 'Comida';
+        renderCategoryPills(EXPENSE_CATEGORIES);
+      } else if (type === 'income') {
+        accLabel.textContent = 'Cuenta destino';
+        accSelect.innerHTML = `
+          <option value="debit_bbva">Débito BBVA Libretón</option>
+          <option value="cash">Efectivo (Cartera)</option>
+        `;
+        targetField.classList.add('hidden');
+        catField.classList.remove('hidden');
+        quickFills.classList.add('hidden');
+        selectedCategory = keepCategory || 'Ingreso';
+        renderCategoryPills(INCOME_CATEGORIES);
+      } else {
+        accLabel.textContent = 'Cuenta origen (sale dinero)';
+        accSelect.innerHTML = `
+          <option value="debit_bbva">Débito BBVA Libretón</option>
+          <option value="cash">Efectivo (Cartera)</option>
+        `;
+        targetSelect.innerHTML = `
+          <option value="tdc_start_bbva">TDC Start BBVA</option>
+          <option value="tdc_nu">Tarjeta de Crédito Nu</option>
+        `;
+        targetField.classList.remove('hidden');
+        catField.classList.add('hidden');
+        quickFills.classList.remove('hidden');
+        selectedCategory = 'Pago TDC';
+      }
+
+      updateQuickFills();
+    }
+
+    function updateQuickFills() {
+      const box = document.getElementById('payment-quick-fills');
+      if (modalType !== 'payment') return;
+      const targetId = document.getElementById('tx-target').value;
+      const stats = computeFinancials();
+      const card = stats.creditData[targetId];
+      if (!card || card.debt <= 0) {
+        box.innerHTML = `<span class="text-[11px] text-iosGreen">Esta tarjeta está en $0.00</span>`;
+        return;
+      }
+      box.innerHTML = `
+        ${card.statementBalance > 0 ? `
+          <button type="button" onclick="fillPaymentAmount(${card.statementBalance})" class="px-2.5 py-1 rounded-full bg-elevated text-[11px] font-medium text-white border border-white/10 active:scale-95">
+            Al corte: ${formatMXN(card.statementBalance)}
+          </button>
+        ` : ''}
+        <button type="button" onclick="fillPaymentAmount(${card.debt})" class="px-2.5 py-1 rounded-full bg-elevated text-[11px] font-medium text-iosBlue border border-white/10 active:scale-95">
+          Total: ${formatMXN(card.debt)}
+        </button>
+      `;
+    }
+
+    function fillPaymentAmount(val) {
+      document.getElementById('tx-amount').value = Number(val).toFixed(2);
+    }
+
+    function renderCategoryPills(list) {
+      const box = document.getElementById('category-pills');
+      box.innerHTML = list.map((cat) => {
+        const active = cat === selectedCategory;
+        return `
+          <button type="button" onclick="selectCategory('${cat}')" class="px-3 py-1.5 rounded-full text-xs font-medium transition border ${
+            active
+              ? 'bg-iosBlue text-white border-iosBlue'
+              : 'bg-surface text-white/80 border-white/10 active:bg-elevated'
+          }">
+            ${cat}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectCategory(cat) {
+      selectedCategory = cat;
+      renderCategoryPills(modalType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES);
+    }
+
+    function saveTransaction(e) {
+      e.preventDefault();
+      const rawAmount = document.getElementById('tx-amount').value.replace(',', '.').replace(/[^0-9.]/g, '');
+      const amount = parseFloat(rawAmount);
+      if (isNaN(amount) || amount <= 0) {
+        showToast('Ingresa un monto válido mayor a 0');
+        return;
+      }
+
+      const id = document.getElementById('tx-id').value;
+      const accountId = document.getElementById('tx-account').value;
+      const targetAccountId = modalType === 'payment' ? document.getElementById('tx-target').value : null;
+      const date = document.getElementById('tx-date').value || toDateStr(getTodayDate());
+      const note = document.getElementById('tx-note').value.trim();
+
+      const record = {
+        id: id || `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        type: modalType,
+        amount: Number(amount.toFixed(2)),
+        accountId,
+        targetAccountId,
+        category: modalType === 'payment' ? 'Pago TDC' : selectedCategory,
+        date,
+        note: note || (modalType === 'payment' ? `Pago a ${ACCOUNTS[targetAccountId].shortName}` : selectedCategory)
+      };
+
+      if (id) {
+        const idx = transactions.findIndex((t) => t.id === id);
+        if (idx !== -1) transactions[idx] = record;
+        showToast('Movimiento actualizado');
+      } else {
+        transactions.push(record);
+        showToast(modalType === 'payment' ? 'Pago de tarjeta registrado' : 'Movimiento guardado');
+      }
+
+      persistData();
+      closeModal();
+      renderAll();
+    }
+
+    function editTransaction(id) {
+      const tx = transactions.find((t) => t.id === id);
+      if (tx) openModal(tx.type, tx.targetAccountId, tx);
+    }
+
+    function openConfirm(title, message, actionText, cb) {
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-message').textContent = message;
+      const btn = document.getElementById('confirm-action-btn');
+      btn.textContent = actionText;
+      confirmCallback = cb;
+      const modal = document.getElementById('confirm-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeConfirm() {
+      const modal = document.getElementById('confirm-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      confirmCallback = null;
+    }
+
+    document.getElementById('confirm-action-btn').addEventListener('click', () => {
+      if (typeof confirmCallback === 'function') confirmCallback();
+      closeConfirm();
+    });
+
+    function askDeleteTransaction(id) {
+      openConfirm(
+        'Eliminar movimiento',
+        'Esta acción recalculará los saldos de tus cuentas y tarjetas inmediatamente.',
+        'Eliminar',
+        () => {
+          transactions = transactions.filter((t) => t.id !== id);
+          persistData();
+          renderAll();
+          showToast('Movimiento eliminado');
+        }
+      );
+    }
+
+    function askResetAll() {
+      openConfirm(
+        'Empezar en ceros',
+        'Se borrarán todos los movimientos actuales y datos de ejemplo. Puedes exportar un respaldo JSON antes si lo necesitas.',
+        'Borrar todo',
+        () => {
+          transactions = [];
+          persistData();
+          renderAll();
+          showToast('Aplicación reiniciada en ceros');
+        }
+      );
+    }
+
+    function askLoadDemo() {
+      openConfirm(
+        'Restaurar datos de ejemplo',
+        'Esto reemplazará los registros actuales con los movimientos de demostración.',
+        'Restaurar',
+        () => {
+          transactions = buildMockData();
+          persistData();
+          renderAll();
+          showToast('Datos de ejemplo cargados');
+        }
+      );
+    }
+
+    function exportBackup() {
+      const payload = {
+        app: 'Finanzas MX PWA',
+        exportedAt: new Date().toISOString(),
+        transactions
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `finanzas-mx-respaldo-${toDateStr(getTodayDate())}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Respaldo JSON descargado');
+    }
+
+    function handleImportFile(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          const imported = Array.isArray(parsed) ? parsed : parsed.transactions;
+          if (!Array.isArray(imported)) throw new Error('Formato inválido');
+
+          const valid = imported.every((t) => t && typeof t.amount === 'number' && t.accountId && t.date && t.type);
+          if (!valid) throw new Error('Datos incompletos');
+
+          openConfirm(
+            'Importar respaldo',
+            `Se cargarán ${imported.length} movimientos y se reemplazarán los actuales.`,
+            'Importar',
+            () => {
+              transactions = imported;
+              persistData();
+              renderAll();
+              showToast('Respaldo importado con éxito');
+            }
+          );
+        } catch (_) {
+          showToast('Archivo JSON inválido');
+        } finally {
+          event.target.value = '';
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.classList.remove('toast-exit');
+      toast.classList.add('toast-enter');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('toast-enter');
+        toast.classList.add('toast-exit');
+      }, 2400);
+    }
+
+    generateAppleTouchIcon();
+    loadData();
+    renderAll();
+  </script>
+</body>
+</html>
